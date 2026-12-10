@@ -28,6 +28,7 @@ export default async (req: Request) => {
   if (range) headers.set("Range", range);
   headers.set("User-Agent", req.headers.get("User-Agent") || "Mozilla/5.0");
 
+  // Podrška za &referer= (ili &ref=) i &origin=
   const customRef = url.searchParams.get("referer") || url.searchParams.get("ref");
   const customOrigin = url.searchParams.get("origin");
 
@@ -55,32 +56,20 @@ export default async (req: Request) => {
       const baseUrl = parsedTarget.href.substring(0, parsedTarget.href.lastIndexOf("/") + 1);
       const proxyBase = `${url.origin}/proxy`;
 
+      // Prosleđuje referer i origin i na sve segmente unutar m3u8 plejliste
       let extraParams = "";
       if (customRef) extraParams += `&referer=${encodeURIComponent(customRef)}`;
       if (customOrigin) extraParams += `&origin=${encodeURIComponent(customOrigin)}`;
-
-      const wrapUrl = (rawUrl: string) => {
-        const absoluteUrl = rawUrl.startsWith("http")
-          ? rawUrl
-          : new URL(rawUrl, baseUrl).href;
-        return `${proxyBase}?url=${encodeURIComponent(absoluteUrl)}${extraParams}`;
-      };
 
       text = text
         .split("\n")
         .map((line) => {
           const trimmed = line.trim();
-          if (!trimmed) return line;
-
-          // Prepisuje URI="..." unutar #EXT-X-MEDIA i #EXT-X-KEY tagova (za titlove i ključeve)
-          if (trimmed.startsWith("#")) {
-            return line.replace(/URI="([^"]+)"/g, (_match, uri) => {
-              return `URI="${wrapUrl(uri)}"`;
-            });
-          }
-
-          // Prepisuje obične linije sa linkovima (.m3u8 pod-plejliste i .ts segmenti)
-          return wrapUrl(trimmed);
+          if (!trimmed || trimmed.startsWith("#")) return line;
+          const absoluteUrl = trimmed.startsWith("http")
+            ? trimmed
+            : new URL(trimmed, baseUrl).href;
+          return `${proxyBase}?url=${encodeURIComponent(absoluteUrl)}${extraParams}`;
         })
         .join("\n");
 
