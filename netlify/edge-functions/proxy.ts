@@ -11,16 +11,14 @@ export default async (req: Request) => {
     });
   }
 
-  // Izvlači ?url= čak i ako korisnik nije uradio encodeURIComponent za parametre unutar video linka
+  // Izvlači ?url= direktno (radi i za kodirane i za potpuno nekodirane linkove)
   let target = url.searchParams.get("url");
   const rawSearch = url.search;
   const urlParamIndex = rawSearch.indexOf("url=");
   if (urlParamIndex !== -1) {
     let extracted = rawSearch.slice(urlParamIndex + 4);
-    // Odseca naše proxy parametre (&referer=, &ref=, &origin=) ako su dodati na kraj
     extracted = extracted.split(/&(?:referer|ref|origin)=/)[0];
     try {
-      // Ako je već kodiran, dekodira ga; ako nije, ostavlja ga kakav jeste
       target = extracted.includes("%3A%2F%2F") ? decodeURIComponent(extracted) : extracted;
     } catch {
       target = extracted;
@@ -38,6 +36,27 @@ export default async (req: Request) => {
     return new Response("Neispravan URL", { status: 400 });
   }
 
+  // Automatska pravila za Referer i Origin po domenu izvora
+  let autoRef = "";
+  let autoOrigin = "";
+  const host = parsedTarget.hostname.toLowerCase();
+
+  if (host.includes("rousav.tech") || host.includes("vidbolt.xyz")) {
+    autoRef = "https://filmu.in";
+    autoOrigin = "https://filmu.in";
+  } else if (host.includes("hakunaymatata.com")) {
+    autoRef = "";
+    autoOrigin = "";
+  } else {
+    // Za sve ostale nepoznate sajtove koristi njihov sopstveni domen kao Referer/Origin
+    autoRef = `${parsedTarget.origin}/`;
+    autoOrigin = parsedTarget.origin;
+  }
+
+  // Ako su prosleđeni ručno u linku, imaju prednost nad automatskim
+  const customRef = url.searchParams.get("referer") || url.searchParams.get("ref") || autoRef;
+  const customOrigin = url.searchParams.get("origin") || autoOrigin;
+
   const headers = new Headers();
   const range = req.headers.get("Range");
   if (range) headers.set("Range", range);
@@ -47,9 +66,6 @@ export default async (req: Request) => {
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
   );
   headers.set("Accept", "*/*");
-
-  const customRef = url.searchParams.get("referer") || url.searchParams.get("ref");
-  const customOrigin = url.searchParams.get("origin");
 
   if (customRef) headers.set("Referer", customRef);
   if (customOrigin) headers.set("Origin", customOrigin.replace(/\/+$/, ""));
@@ -78,7 +94,6 @@ export default async (req: Request) => {
     const resHeaders = new Headers(upstream.headers);
     resHeaders.set("Access-Control-Allow-Origin", "*");
     resHeaders.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
-    // Uklanja CSP ili X-Frame-Options ako ih izvor šalje
     resHeaders.delete("Content-Security-Policy");
     resHeaders.delete("X-Frame-Options");
 
@@ -93,8 +108,12 @@ export default async (req: Request) => {
       const proxyBase = `${url.origin}/proxy`;
 
       let extraParams = "";
-      if (customRef) extraParams += `&referer=${encodeURIComponent(customRef)}`;
-      if (customOrigin) extraParams += `&origin=${encodeURIComponent(customOrigin)}`;
+      if (url.searchParams.get("referer") || url.searchParams.get("ref")) {
+        extraParams += `&referer=${encodeURIComponent(customRef)}`;
+      }
+      if (url.searchParams.get("origin")) {
+        extraParams += `&origin=${encodeURIComponent(customOrigin)}`;
+      }
 
       const wrapUrl = (rawUrl: string) => {
         const absoluteUrl = rawUrl.startsWith("http")
