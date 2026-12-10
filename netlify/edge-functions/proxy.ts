@@ -28,9 +28,12 @@ export default async (req: Request) => {
   if (range) headers.set("Range", range);
   headers.set("User-Agent", req.headers.get("User-Agent") || "Mozilla/5.0");
 
-  // Ako izvor traži Referer, možeš ga proslediti preko &ref= ili otkomentarisati liniju ispod:
-  const customRef = url.searchParams.get("ref");
+  // Podrška za &referer= (ili &ref=) i &origin=
+  const customRef = url.searchParams.get("referer") || url.searchParams.get("ref");
+  const customOrigin = url.searchParams.get("origin");
+
   if (customRef) headers.set("Referer", customRef);
+  if (customOrigin) headers.set("Origin", customOrigin);
 
   try {
     const upstream = await fetch(parsedTarget.toString(), {
@@ -53,6 +56,11 @@ export default async (req: Request) => {
       const baseUrl = parsedTarget.href.substring(0, parsedTarget.href.lastIndexOf("/") + 1);
       const proxyBase = `${url.origin}/proxy`;
 
+      // Prosleđuje referer i origin i na sve segmente unutar m3u8 plejliste
+      let extraParams = "";
+      if (customRef) extraParams += `&referer=${encodeURIComponent(customRef)}`;
+      if (customOrigin) extraParams += `&origin=${encodeURIComponent(customOrigin)}`;
+
       text = text
         .split("\n")
         .map((line) => {
@@ -61,8 +69,7 @@ export default async (req: Request) => {
           const absoluteUrl = trimmed.startsWith("http")
             ? trimmed
             : new URL(trimmed, baseUrl).href;
-          const refParam = customRef ? `&ref=${encodeURIComponent(customRef)}` : "";
-          return `${proxyBase}?url=${encodeURIComponent(absoluteUrl)}${refParam}`;
+          return `${proxyBase}?url=${encodeURIComponent(absoluteUrl)}${extraParams}`;
         })
         .join("\n");
 
@@ -80,4 +87,8 @@ export default async (req: Request) => {
   } catch (err) {
     return new Response("Greška: " + (err as Error).message, { status: 502 });
   }
+};
+
+export const config = {
+  path: "/proxy",
 };
