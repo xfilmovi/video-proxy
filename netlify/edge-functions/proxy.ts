@@ -35,7 +35,6 @@ export default async (req: Request) => {
     return new Response("Neispravan URL", { status: 400 });
   }
 
-  // Tačan Referer i Origin za rousav.tech i vidbolt.xyz
   let autoRef = "";
   let autoOrigin = "";
   const host = parsedTarget.hostname.toLowerCase();
@@ -120,8 +119,25 @@ export default async (req: Request) => {
         return `${proxyBase}?url=${encodeURIComponent(absoluteUrl)}${extraParams}`;
       };
 
-      text = text
-        .split("\n")
+      const lines = text.split("\n");
+      const filteredLines: string[] = [];
+
+      for (let i = 0; i < lines.length; i++) {
+        const trimmed = lines[i].trim();
+        // Izbacuje lažni tiles.m3u8 strim (thumbnail sličice) i njegov #EXT-X-STREAM-INF red iznad
+        if (trimmed === "tiles.m3u8" || trimmed.endsWith("/tiles.m3u8")) {
+          if (
+            filteredLines.length > 0 &&
+            filteredLines[filteredLines.length - 1].trim().startsWith("#EXT-X-STREAM-INF")
+          ) {
+            filteredLines.pop();
+          }
+          continue;
+        }
+        filteredLines.push(lines[i]);
+      }
+
+      text = filteredLines
         .map((line) => {
           const trimmed = line.trim();
           if (!trimmed) return line;
@@ -140,7 +156,6 @@ export default async (req: Request) => {
       });
     }
 
-    // Za video segmente (.ts / .mp4) dozvoljava keširanje da se ne bi gušio stream
     if (!resHeaders.has("Cache-Control")) {
       resHeaders.set("Cache-Control", "public, max-age=3600");
     }
