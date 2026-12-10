@@ -11,7 +11,6 @@ export default async (req: Request) => {
     });
   }
 
-  // Izvlači ?url= direktno (radi i za kodirane i za potpuno nekodirane linkove)
   let target = url.searchParams.get("url");
   const rawSearch = url.search;
   const urlParamIndex = rawSearch.indexOf("url=");
@@ -36,7 +35,7 @@ export default async (req: Request) => {
     return new Response("Neispravan URL", { status: 400 });
   }
 
-  // Automatska pravila za Referer i Origin po domenu izvora
+  // Tačan Referer i Origin za rousav.tech i vidbolt.xyz
   let autoRef = "";
   let autoOrigin = "";
   const host = parsedTarget.hostname.toLowerCase();
@@ -48,12 +47,10 @@ export default async (req: Request) => {
     autoRef = "";
     autoOrigin = "";
   } else {
-    // Za sve ostale nepoznate sajtove koristi njihov sopstveni domen kao Referer/Origin
     autoRef = `${parsedTarget.origin}/`;
     autoOrigin = parsedTarget.origin;
   }
 
-  // Ako su prosleđeni ručno u linku, imaju prednost nad automatskim
   const customRef = url.searchParams.get("referer") || url.searchParams.get("ref") || autoRef;
   const customOrigin = url.searchParams.get("origin") || autoOrigin;
 
@@ -63,9 +60,10 @@ export default async (req: Request) => {
 
   headers.set(
     "User-Agent",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
   );
   headers.set("Accept", "*/*");
+  headers.set("Connection", "keep-alive");
 
   if (customRef) headers.set("Referer", customRef);
   if (customOrigin) headers.set("Origin", customOrigin.replace(/\/+$/, ""));
@@ -135,10 +133,16 @@ export default async (req: Request) => {
         .join("\n");
 
       resHeaders.delete("Content-Length");
+      resHeaders.set("Cache-Control", "no-store");
       return new Response(text, {
         status: upstream.status,
         headers: resHeaders,
       });
+    }
+
+    // Za video segmente (.ts / .mp4) dozvoljava keširanje da se ne bi gušio stream
+    if (!resHeaders.has("Cache-Control")) {
+      resHeaders.set("Cache-Control", "public, max-age=3600");
     }
 
     return new Response(upstream.body, {
