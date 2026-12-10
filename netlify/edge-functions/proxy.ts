@@ -1,15 +1,30 @@
 export default async (req: Request) => {
   const url = new URL(req.url);
-  const target = url.searchParams.get("url");
 
   if (req.method === "OPTIONS") {
     return new Response(null, {
       headers: {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-        "Access-Control-Allow-Headers": "Range, Content-Type",
+        "Access-Control-Allow-Headers": "Range, Content-Type, Accept",
       },
     });
+  }
+
+  // Izvlači ?url= čak i ako korisnik nije uradio encodeURIComponent za parametre unutar video linka
+  let target = url.searchParams.get("url");
+  const rawSearch = url.search;
+  const urlParamIndex = rawSearch.indexOf("url=");
+  if (urlParamIndex !== -1) {
+    let extracted = rawSearch.slice(urlParamIndex + 4);
+    // Odseca naše proxy parametre (&referer=, &ref=, &origin=) ako su dodati na kraj
+    extracted = extracted.split(/&(?:referer|ref|origin)=/)[0];
+    try {
+      // Ako je već kodiran, dekodira ga; ako nije, ostavlja ga kakav jeste
+      target = extracted.includes("%3A%2F%2F") ? decodeURIComponent(extracted) : extracted;
+    } catch {
+      target = extracted;
+    }
   }
 
   if (!target) {
@@ -26,13 +41,18 @@ export default async (req: Request) => {
   const headers = new Headers();
   const range = req.headers.get("Range");
   if (range) headers.set("Range", range);
-  headers.set("User-Agent", req.headers.get("User-Agent") || "Mozilla/5.0");
+
+  headers.set(
+    "User-Agent",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+  );
+  headers.set("Accept", "*/*");
 
   const customRef = url.searchParams.get("referer") || url.searchParams.get("ref");
   const customOrigin = url.searchParams.get("origin");
 
   if (customRef) headers.set("Referer", customRef);
-  if (customOrigin) headers.set("Origin", customOrigin);
+  if (customOrigin) headers.set("Origin", customOrigin.replace(/\/+$/, ""));
 
   try {
     const upstream = await fetch(parsedTarget.toString(), {
@@ -41,9 +61,26 @@ export default async (req: Request) => {
       redirect: "follow",
     });
 
+    if (!upstream.ok && upstream.status !== 206) {
+      const errBody = await upstream.text();
+      return new Response(
+        `Izvor vratio grešku ${upstream.status} (${upstream.statusText})\nURL: ${parsedTarget.href}\nOdgovor: ${errBody.slice(0, 300)}`,
+        {
+          status: upstream.status,
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Access-Control-Allow-Origin": "*",
+          },
+        }
+      );
+    }
+
     const resHeaders = new Headers(upstream.headers);
     resHeaders.set("Access-Control-Allow-Origin", "*");
     resHeaders.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
+    // Uklanja CSP ili X-Frame-Options ako ih izvor šalje
+    resHeaders.delete("Content-Security-Policy");
+    resHeaders.delete("X-Frame-Options");
 
     const contentType = resHeaders.get("Content-Type") || "";
     if (
@@ -71,15 +108,9 @@ export default async (req: Request) => {
         .map((line) => {
           const trimmed = line.trim();
           if (!trimmed) return line;
-
-          // Prepisuje URI="..." unutar #EXT-X-MEDIA i #EXT-X-KEY tagova (za titlove i ključeve)
           if (trimmed.startsWith("#")) {
-            return line.replace(/URI="([^"]+)"/g, (_match, uri) => {
-              return `URI="${wrapUrl(uri)}"`;
-            });
+            return line.replace(/URI="([^"]+)"/g, (_match, uri) => `URI="${wrapUrl(uri)}"`);
           }
-
-          // Prepisuje obične linije sa linkovima (.m3u8 pod-plejliste i .ts segmenti)
           return wrapUrl(trimmed);
         })
         .join("\n");
